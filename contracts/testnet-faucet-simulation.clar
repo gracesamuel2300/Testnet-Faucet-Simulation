@@ -16,9 +16,17 @@
 (define-data-var cooldown-period uint u144)
 (define-data-var max-claim-amount uint u5000000)
 
-(define-map user-claims principal uint)
-(define-map user-last-claim principal uint)
-(define-map claim-history uint {claimer: principal, amount: uint, stacks-block-height: uint})
+
+
+(define-constant ERR_INVALID_REFERRER (err u109))
+(define-constant ERR_SELF_REFERRAL (err u110))
+(define-constant ERR_ALREADY_REFERRED (err u111))
+
+
+(define-data-var referral-bonus-percentage uint u10)
+(define-data-var referrer-bonus-percentage uint u5)
+(define-data-var max-referral-bonus uint u500000)
+
 
 (define-public (claim-tokens)
   (let (
@@ -233,3 +241,27 @@
     max-claim-amount: (var-get max-claim-amount)
   }
 )
+
+
+
+(define-map user-claims principal uint)
+(define-map user-last-claim principal uint)
+(define-map claim-history uint {claimer: principal, amount: uint, stacks-block-height: uint})
+
+(define-map user-referrer principal principal)
+(define-map referrer-stats principal {
+  total-referrals: uint,
+  total-bonus-earned: uint,
+  active-referrals: uint
+})
+(define-map referral-claims principal uint)
+(define-map user-referral-bonus principal uint)
+
+(define-public (claim-tokens-with-referral (referrer principal))
+  (let (
+    (claimer tx-sender)
+    (current-block stacks-block-height)
+  )
+      (err u999) 
+    )
+  )

@@ -8,6 +8,8 @@
 (define-constant ERR_FAUCET_DISABLED (err u106))
 (define-constant ERR_COOLDOWN_ACTIVE (err u107))
 (define-constant ERR_AMOUNT_TOO_HIGH (err u108))
+(define-constant ERR_NOT_WHITELISTED (err u112))
+(define-constant ERR_ALREADY_WHITELISTED (err u113))
 
 (define-data-var faucet-amount uint u1000000)
 (define-data-var max-claims uint u1000)
@@ -26,6 +28,7 @@
 (define-data-var referral-bonus-percentage uint u10)
 (define-data-var referrer-bonus-percentage uint u5)
 (define-data-var max-referral-bonus uint u500000)
+(define-data-var whitelist-enabled bool false)
 
 
 (define-public (claim-tokens)
@@ -36,6 +39,7 @@
     (contract-balance (stx-get-balance (as-contract tx-sender)))
   )
     (asserts! (var-get faucet-enabled) ERR_FAUCET_DISABLED)
+    (asserts! (if (var-get whitelist-enabled) (is-some (map-get? whitelist claimer)) true) ERR_NOT_WHITELISTED)
     (asserts! (< (var-get total-claims) (var-get max-claims)) ERR_FAUCET_EMPTY)
     (asserts! (>= contract-balance claim-amount) ERR_INSUFFICIENT_BALANCE)
     (asserts! (is-none (map-get? user-claims claimer)) ERR_ALREADY_CLAIMED)
@@ -67,6 +71,7 @@
     (blocks-since-last-claim (- current-block last-claim-block))
   )
     (asserts! (var-get faucet-enabled) ERR_FAUCET_DISABLED)
+    (asserts! (if (var-get whitelist-enabled) (is-some (map-get? whitelist claimer)) true) ERR_NOT_WHITELISTED)
     (asserts! (< (var-get total-claims) (var-get max-claims)) ERR_FAUCET_EMPTY)
     (asserts! (>= contract-balance claim-amount) ERR_INSUFFICIENT_BALANCE)
     (asserts! (>= blocks-since-last-claim (var-get cooldown-period)) ERR_COOLDOWN_ACTIVE)
@@ -96,6 +101,7 @@
     (contract-balance (stx-get-balance (as-contract tx-sender)))
   )
     (asserts! (var-get faucet-enabled) ERR_FAUCET_DISABLED)
+    (asserts! (if (var-get whitelist-enabled) (is-some (map-get? whitelist claimer)) true) ERR_NOT_WHITELISTED)
     (asserts! (> amount u0) ERR_INVALID_AMOUNT)
     (asserts! (<= amount (var-get max-claim-amount)) ERR_AMOUNT_TOO_HIGH)
     (asserts! (< (var-get total-claims) (var-get max-claims)) ERR_FAUCET_EMPTY)
@@ -177,6 +183,31 @@
   )
 )
 
+(define-public (add-to-whitelist (user principal))
+  (begin
+    (asserts! (is-eq tx-sender CONTRACT_OWNER) ERR_OWNER_ONLY)
+    (asserts! (is-none (map-get? whitelist user)) ERR_ALREADY_WHITELISTED)
+    (map-set whitelist user true)
+    (ok true)
+  )
+)
+
+(define-public (remove-from-whitelist (user principal))
+  (begin
+    (asserts! (is-eq tx-sender CONTRACT_OWNER) ERR_OWNER_ONLY)
+    (map-delete whitelist user)
+    (ok true)
+  )
+)
+
+(define-public (toggle-whitelist)
+  (begin
+    (asserts! (is-eq tx-sender CONTRACT_OWNER) ERR_OWNER_ONLY)
+    (var-set whitelist-enabled (not (var-get whitelist-enabled)))
+    (ok (var-get whitelist-enabled))
+  )
+)
+
 (define-read-only (get-user-claim (user principal))
   (map-get? user-claims user)
 )
@@ -230,6 +261,14 @@
   (map-get? claim-history claim-id)
 )
 
+(define-read-only (is-whitelisted (user principal))
+  (is-some (map-get? whitelist user))
+)
+
+(define-read-only (is-whitelist-enabled)
+  (var-get whitelist-enabled)
+)
+
 (define-read-only (get-faucet-stats)
   {
     balance: (get-faucet-balance),
@@ -238,7 +277,8 @@
     max-claims: (var-get max-claims),
     enabled: (var-get faucet-enabled),
     cooldown-period: (var-get cooldown-period),
-    max-claim-amount: (var-get max-claim-amount)
+    max-claim-amount: (var-get max-claim-amount),
+    whitelist-enabled: (var-get whitelist-enabled)
   }
 )
 
@@ -247,6 +287,7 @@
 (define-map user-claims principal uint)
 (define-map user-last-claim principal uint)
 (define-map claim-history uint {claimer: principal, amount: uint, stacks-block-height: uint})
+(define-map whitelist principal bool)
 
 (define-map user-referrer principal principal)
 (define-map referrer-stats principal {

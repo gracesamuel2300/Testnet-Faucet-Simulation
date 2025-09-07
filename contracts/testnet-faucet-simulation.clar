@@ -10,6 +10,8 @@
 (define-constant ERR_AMOUNT_TOO_HIGH (err u108))
 (define-constant ERR_NOT_WHITELISTED (err u112))
 (define-constant ERR_ALREADY_WHITELISTED (err u113))
+(define-constant ERR_EMPTY_BATCH (err u114))
+(define-constant ERR_BATCH_TOO_LARGE (err u115))
 
 (define-data-var faucet-amount uint u1000000)
 (define-data-var max-claims uint u1000)
@@ -29,6 +31,7 @@
 (define-data-var referrer-bonus-percentage uint u5)
 (define-data-var max-referral-bonus uint u500000)
 (define-data-var whitelist-enabled bool false)
+(define-data-var max-batch-size uint u20)
 
 
 (define-public (claim-tokens)
@@ -208,6 +211,107 @@
   )
 )
 
+(define-private (batch-whitelist-add-iter (user principal) (acc (response bool uint)))
+  (if (is-err acc)
+    acc
+    (if (is-some (map-get? whitelist user))
+      (ok true)
+      (begin
+        (map-set whitelist user true)
+        (ok true)
+      )
+    )
+  )
+)
+
+(define-public (batch-add-to-whitelist (users (list 20 principal)))
+  (let (
+    (batch-length (len users))
+  )
+    (asserts! (is-eq tx-sender CONTRACT_OWNER) ERR_OWNER_ONLY)
+    (asserts! (> batch-length u0) ERR_EMPTY_BATCH)
+    (asserts! (<= batch-length (var-get max-batch-size)) ERR_BATCH_TOO_LARGE)
+    (fold batch-whitelist-add-iter users (ok true))
+  )
+)
+
+(define-private (batch-whitelist-remove-iter (user principal) (acc (response bool uint)))
+  (if (is-err acc)
+    acc
+    (begin
+      (map-delete whitelist user)
+      (ok true)
+    )
+  )
+)
+
+(define-public (batch-remove-from-whitelist (users (list 20 principal)))
+  (let (
+    (batch-length (len users))
+  )
+    (asserts! (is-eq tx-sender CONTRACT_OWNER) ERR_OWNER_ONLY)
+    (asserts! (> batch-length u0) ERR_EMPTY_BATCH)
+    (asserts! (<= batch-length (var-get max-batch-size)) ERR_BATCH_TOO_LARGE)
+    (fold batch-whitelist-remove-iter users (ok true))
+  )
+)
+
+(define-private (batch-distribute-iter (recipient principal) (acc (response uint uint)))
+  (match acc
+    success-val
+      (let (
+        (claim-amount (var-get faucet-amount))
+        (contract-balance (stx-get-balance (as-contract tx-sender)))
+        (current-block stacks-block-height)
+      )
+        (if (>= contract-balance claim-amount)
+          (match (as-contract (stx-transfer? claim-amount tx-sender recipient))
+            transfer-success (begin
+              (map-set user-claims recipient 
+                (+ claim-amount (default-to u0 (map-get? user-claims recipient))))
+              (map-set user-last-claim recipient current-block)
+              (map-set claim-history (var-get total-claims) {
+                claimer: recipient,
+                amount: claim-amount,
+                stacks-block-height: current-block
+              })
+              (var-set total-claims (+ (var-get total-claims) u1))
+              (ok (+ success-val claim-amount))
+            )
+            transfer-error (ok success-val)
+          )
+          (ok success-val)
+        )
+      )
+    error-val (err error-val)
+  )
+)
+
+(define-public (batch-distribute (recipients (list 20 principal)))
+  (let (
+    (batch-length (len recipients))
+    (total-needed (* batch-length (var-get faucet-amount)))
+    (contract-balance (stx-get-balance (as-contract tx-sender)))
+  )
+    (asserts! (is-eq tx-sender CONTRACT_OWNER) ERR_OWNER_ONLY)
+    (asserts! (var-get faucet-enabled) ERR_FAUCET_DISABLED)
+    (asserts! (> batch-length u0) ERR_EMPTY_BATCH)
+    (asserts! (<= batch-length (var-get max-batch-size)) ERR_BATCH_TOO_LARGE)
+    (asserts! (>= contract-balance total-needed) ERR_INSUFFICIENT_BALANCE)
+    (fold batch-distribute-iter recipients (ok u0))
+  )
+)
+
+(define-public (set-max-batch-size (size uint))
+  (begin
+    (asserts! (is-eq tx-sender CONTRACT_OWNER) ERR_OWNER_ONLY)
+    (asserts! (> size u0) ERR_INVALID_AMOUNT)
+    (asserts! (<= size u50) ERR_AMOUNT_TOO_HIGH)
+    (var-set max-batch-size size)
+    (ok size)
+  )
+)
+
 (define-read-only (get-user-claim (user principal))
   (map-get? user-claims user)
 )
@@ -269,6 +373,10 @@
   (var-get whitelist-enabled)
 )
 
+(define-read-only (get-max-batch-size)
+  (var-get max-batch-size)
+)
+
 (define-read-only (get-faucet-stats)
   {
     balance: (get-faucet-balance),
@@ -278,7 +386,8 @@
     enabled: (var-get faucet-enabled),
     cooldown-period: (var-get cooldown-period),
     max-claim-amount: (var-get max-claim-amount),
-    whitelist-enabled: (var-get whitelist-enabled)
+    whitelist-enabled: (var-get whitelist-enabled),
+    max-batch-size: (var-get max-batch-size)
   }
 )
 

@@ -12,6 +12,8 @@
 (define-constant ERR_ALREADY_WHITELISTED (err u113))
 (define-constant ERR_EMPTY_BATCH (err u114))
 (define-constant ERR_BATCH_TOO_LARGE (err u115))
+(define-constant ERR_USER_BLACKLISTED (err u116))
+(define-constant ERR_NOT_BLACKLISTED (err u117))
 
 (define-data-var faucet-amount uint u1000000)
 (define-data-var max-claims uint u1000)
@@ -42,6 +44,7 @@
     (contract-balance (stx-get-balance (as-contract tx-sender)))
   )
     (asserts! (var-get faucet-enabled) ERR_FAUCET_DISABLED)
+    (asserts! (is-none (map-get? blacklisted-users claimer)) ERR_USER_BLACKLISTED)
     (asserts! (if (var-get whitelist-enabled) (is-some (map-get? whitelist claimer)) true) ERR_NOT_WHITELISTED)
     (asserts! (< (var-get total-claims) (var-get max-claims)) ERR_FAUCET_EMPTY)
     (asserts! (>= contract-balance claim-amount) ERR_INSUFFICIENT_BALANCE)
@@ -74,6 +77,7 @@
     (blocks-since-last-claim (- current-block last-claim-block))
   )
     (asserts! (var-get faucet-enabled) ERR_FAUCET_DISABLED)
+    (asserts! (is-none (map-get? blacklisted-users claimer)) ERR_USER_BLACKLISTED)
     (asserts! (if (var-get whitelist-enabled) (is-some (map-get? whitelist claimer)) true) ERR_NOT_WHITELISTED)
     (asserts! (< (var-get total-claims) (var-get max-claims)) ERR_FAUCET_EMPTY)
     (asserts! (>= contract-balance claim-amount) ERR_INSUFFICIENT_BALANCE)
@@ -104,6 +108,7 @@
     (contract-balance (stx-get-balance (as-contract tx-sender)))
   )
     (asserts! (var-get faucet-enabled) ERR_FAUCET_DISABLED)
+    (asserts! (is-none (map-get? blacklisted-users claimer)) ERR_USER_BLACKLISTED)
     (asserts! (if (var-get whitelist-enabled) (is-some (map-get? whitelist claimer)) true) ERR_NOT_WHITELISTED)
     (asserts! (> amount u0) ERR_INVALID_AMOUNT)
     (asserts! (<= amount (var-get max-claim-amount)) ERR_AMOUNT_TOO_HIGH)
@@ -312,6 +317,71 @@
   )
 )
 
+(define-public (blacklist-user (user principal) (reason (string-ascii 256)))
+  (begin
+    (asserts! (is-eq tx-sender CONTRACT_OWNER) ERR_OWNER_ONLY)
+    (map-set blacklisted-users user {
+      blacklisted-at: stacks-block-height,
+      reason: reason
+    })
+    (ok true)
+  )
+)
+
+(define-public (unblacklist-user (user principal))
+  (begin
+    (asserts! (is-eq tx-sender CONTRACT_OWNER) ERR_OWNER_ONLY)
+    (asserts! (is-some (map-get? blacklisted-users user)) ERR_NOT_BLACKLISTED)
+    (map-delete blacklisted-users user)
+    (ok true)
+  )
+)
+
+(define-private (batch-blacklist-iter (user principal) (acc (response bool uint)))
+  (if (is-err acc)
+    acc
+    (begin
+      (map-set blacklisted-users user {
+        blacklisted-at: stacks-block-height,
+        reason: "Batch blacklist"
+      })
+      (ok true)
+    )
+  )
+)
+
+(define-public (batch-blacklist-users (users (list 20 principal)))
+  (let (
+    (batch-length (len users))
+  )
+    (asserts! (is-eq tx-sender CONTRACT_OWNER) ERR_OWNER_ONLY)
+    (asserts! (> batch-length u0) ERR_EMPTY_BATCH)
+    (asserts! (<= batch-length (var-get max-batch-size)) ERR_BATCH_TOO_LARGE)
+    (fold batch-blacklist-iter users (ok true))
+  )
+)
+
+(define-private (batch-unblacklist-iter (user principal) (acc (response bool uint)))
+  (if (is-err acc)
+    acc
+    (begin
+      (map-delete blacklisted-users user)
+      (ok true)
+    )
+  )
+)
+
+(define-public (batch-unblacklist-users (users (list 20 principal)))
+  (let (
+    (batch-length (len users))
+  )
+    (asserts! (is-eq tx-sender CONTRACT_OWNER) ERR_OWNER_ONLY)
+    (asserts! (> batch-length u0) ERR_EMPTY_BATCH)
+    (asserts! (<= batch-length (var-get max-batch-size)) ERR_BATCH_TOO_LARGE)
+    (fold batch-unblacklist-iter users (ok true))
+  )
+)
+
 (define-read-only (get-user-claim (user principal))
   (map-get? user-claims user)
 )
@@ -373,6 +443,14 @@
   (var-get whitelist-enabled)
 )
 
+(define-read-only (is-user-blacklisted (user principal))
+  (is-some (map-get? blacklisted-users user))
+)
+
+(define-read-only (get-blacklist-info (user principal))
+  (map-get? blacklisted-users user)
+)
+
 (define-read-only (get-max-batch-size)
   (var-get max-batch-size)
 )
@@ -397,6 +475,10 @@
 (define-map user-last-claim principal uint)
 (define-map claim-history uint {claimer: principal, amount: uint, stacks-block-height: uint})
 (define-map whitelist principal bool)
+(define-map blacklisted-users principal {
+  blacklisted-at: uint,
+  reason: (string-ascii 256)
+})
 
 (define-map user-referrer principal principal)
 (define-map referrer-stats principal {

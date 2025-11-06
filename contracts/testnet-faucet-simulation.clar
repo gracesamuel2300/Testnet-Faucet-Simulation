@@ -21,6 +21,7 @@
 (define-data-var faucet-enabled bool true)
 (define-data-var cooldown-period uint u144)
 (define-data-var max-claim-amount uint u5000000)
+(define-data-var min-reserve-balance uint u0)
 
 
 
@@ -47,7 +48,7 @@
     (asserts! (is-none (map-get? blacklisted-users claimer)) ERR_USER_BLACKLISTED)
     (asserts! (if (var-get whitelist-enabled) (is-some (map-get? whitelist claimer)) true) ERR_NOT_WHITELISTED)
     (asserts! (< (var-get total-claims) (var-get max-claims)) ERR_FAUCET_EMPTY)
-    (asserts! (>= contract-balance claim-amount) ERR_INSUFFICIENT_BALANCE)
+    (asserts! (>= contract-balance (+ claim-amount (var-get min-reserve-balance))) ERR_INSUFFICIENT_BALANCE)
     (asserts! (is-none (map-get? user-claims claimer)) ERR_ALREADY_CLAIMED)
     
     (match (stx-transfer? claim-amount (as-contract tx-sender) claimer)
@@ -80,7 +81,7 @@
     (asserts! (is-none (map-get? blacklisted-users claimer)) ERR_USER_BLACKLISTED)
     (asserts! (if (var-get whitelist-enabled) (is-some (map-get? whitelist claimer)) true) ERR_NOT_WHITELISTED)
     (asserts! (< (var-get total-claims) (var-get max-claims)) ERR_FAUCET_EMPTY)
-    (asserts! (>= contract-balance claim-amount) ERR_INSUFFICIENT_BALANCE)
+    (asserts! (>= contract-balance (+ claim-amount (var-get min-reserve-balance))) ERR_INSUFFICIENT_BALANCE)
     (asserts! (>= blocks-since-last-claim (var-get cooldown-period)) ERR_COOLDOWN_ACTIVE)
     
     (match (stx-transfer? claim-amount (as-contract tx-sender) claimer)
@@ -113,7 +114,7 @@
     (asserts! (> amount u0) ERR_INVALID_AMOUNT)
     (asserts! (<= amount (var-get max-claim-amount)) ERR_AMOUNT_TOO_HIGH)
     (asserts! (< (var-get total-claims) (var-get max-claims)) ERR_FAUCET_EMPTY)
-    (asserts! (>= contract-balance amount) ERR_INSUFFICIENT_BALANCE)
+    (asserts! (>= contract-balance (+ amount (var-get min-reserve-balance))) ERR_INSUFFICIENT_BALANCE)
     (asserts! (is-none (map-get? user-claims claimer)) ERR_ALREADY_CLAIMED)
     
     (match (stx-transfer? amount (as-contract tx-sender) claimer)
@@ -179,6 +180,14 @@
     (asserts! (is-eq tx-sender CONTRACT_OWNER) ERR_OWNER_ONLY)
     (asserts! (> amount u0) ERR_INVALID_AMOUNT)
     (var-set max-claim-amount amount)
+    (ok amount)
+  )
+)
+
+(define-public (set-min-reserve-balance (amount uint))
+  (begin
+    (asserts! (is-eq tx-sender CONTRACT_OWNER) ERR_OWNER_ONLY)
+    (var-set min-reserve-balance amount)
     (ok amount)
   )
 )
@@ -302,7 +311,7 @@
     (asserts! (var-get faucet-enabled) ERR_FAUCET_DISABLED)
     (asserts! (> batch-length u0) ERR_EMPTY_BATCH)
     (asserts! (<= batch-length (var-get max-batch-size)) ERR_BATCH_TOO_LARGE)
-    (asserts! (>= contract-balance total-needed) ERR_INSUFFICIENT_BALANCE)
+    (asserts! (>= contract-balance (+ total-needed (var-get min-reserve-balance))) ERR_INSUFFICIENT_BALANCE)
     (fold batch-distribute-iter recipients (ok u0))
   )
 )
@@ -469,6 +478,10 @@
   }
 )
 
+(define-read-only (get-min-reserve-balance)
+  (var-get min-reserve-balance)
+)
+
 
 
 (define-map user-claims principal uint)
@@ -492,8 +505,9 @@
 (define-public (claim-tokens-with-referral (referrer principal))
   (let (
     (claimer tx-sender)
-    (current-block stacks-block-height)
   )
-      (err u999) 
-    )
+    (asserts! (not (is-eq claimer referrer)) ERR_SELF_REFERRAL)
+    (asserts! (is-none (map-get? user-referrer claimer)) ERR_ALREADY_REFERRED)
+    (ok u0)
   )
+)
